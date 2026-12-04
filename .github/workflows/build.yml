@@ -1,0 +1,74 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # لو رفعت المشروع كملف zip: يفك الضغط تلقائياً ويدمجه
+      - name: Unzip project if uploaded as zip
+        run: |
+          if [ ! -f settings.gradle.kts ]; then
+            Z=$(ls *.zip 2>/dev/null | head -n1)
+            [ -z "$Z" ] && { echo "لا يوجد مشروع ولا ملف zip"; exit 1; }
+            mkdir -p _proj && unzip -oq "$Z" -d _proj
+            P=$(dirname "$(find _proj -name settings.gradle.kts | head -n1)")
+            cp -r "$P"/. .
+          fi
+          ls -la
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Fetch face recognition library and models
+        run: |
+          mkdir -p _fa && cd _fa
+          npm pack @vladmandic/face-api@1.7.12
+          tar -xzf vladmandic-face-api-*.tgz
+          cd ..
+          L=app/src/main/assets/www/lib
+          mkdir -p $L
+          cp _fa/package/dist/face-api.js $L/face-api.js
+          if [ -d _fa/package/model ]; then
+            cp -r _fa/package/model $L/model
+          else
+            git clone --depth 1 https://github.com/vladmandic/face-api.git _fa/repo
+            cp -r _fa/repo/model $L/model
+          fi
+          test -f $L/face-api.js
+          ls -la $L $L/model
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hader-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish release (easy download from phone)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Hader v${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
+          
